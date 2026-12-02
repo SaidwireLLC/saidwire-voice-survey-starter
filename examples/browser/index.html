@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice survey</title>
+<!-- Single-file page for examples/browser/relay.py. It holds no API key: it sends microphone audio to the relay at /live. -->
+<style>
+  body { font: 17px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; color: #14171c; background: #fff; }
+  h1 { font-size: 1.5rem; line-height: 1.25; }
+  #heard { min-height: 3.2em; padding: .7rem .9rem; border: 1px solid #dde1e7; border-radius: 10px; }
+  #heard i { color: #5a6270; }
+  button { font: inherit; padding: .6rem 1.1rem; border-radius: 10px; border: 1px solid #14171c; background: #14171c; color: #fff; cursor: pointer; }
+  button[hidden] { display: none; }
+  #error { color: #b3261e; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1rem; } td { border-top: 1px solid #dde1e7; padding: .5rem .3rem; vertical-align: top; }
+  small { color: #5a6270; }
+</style>
+</head>
+<body>
+<p><small id="step">3 short questions. Talk, don't type.</small></p>
+<h1 id="question">Ready when you are</h1>
+<p id="heard" aria-live="polite"></p>
+<p><button id="start">Start</button> <button id="done" hidden>Done, next</button></p>
+<p id="error" role="alert"></p>
+<table id="answers"></table>
+<p><a id="download" hidden download="answers.json">Download answers.json</a></p>
+
+<script>
+const QUESTIONS = [
+  { id: 'overall', text: 'How was your visit today?' },
+  { id: 'improve', text: 'What is one thing we could do better?' },
+  { id: 'recommend', text: 'Would you recommend us to a friend, and why?' },
+];
+
+// Runs on the audio thread: turns microphone samples into 16-bit PCM pieces of about 50 ms.
+const WORKLET = `
+class Pcm extends AudioWorkletProcessor {
+  constructor() { super(); this.size = Math.round(sampleRate * 0.05); this.buffer = new Int16Array(this.size); this.used = 0; }
+  process(inputs) {
+    const samples = inputs[0][0];
+    if (!samples) return true;
+    for (let i = 0; i < samples.length; i++) {
+      this.buffer[this.used++] = Math.max(-32768, Math.min(32767, samples[i] * 32768));
+      if (this.used === this.size) { this.port.postMessage(this.buffer.slice().buffer); this.used = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor('pcm', Pcm);`;
+
+const $ = (id) => document.getElementById(id);
+let context, pcm;
+
+async function openMicrophone() {
+  const mic = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  context = new AudioContext();
+  await context.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
+  pcm = new AudioWorkletNode(context, 'pcm');
+  context.createMediaStreamSource(mic).connect(pcm);
+  return mic;
+}
+
+// One question: stream the microphone to the relay until the person pauses (or presses Done), then return what they said.
+function listen() {
+  return new Promise((resolve) => {
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    const socket = new WebSocket(`${scheme}://${location.host}/live?sample_rate=${context.sampleRate}`);
+    socket.binaryType = 'arraybuffer';
+    const finals = [];
+    let stopped = false;
+    const stop = () => { if (!stopped && socket.readyState === WebSocket.OPEN) { stopped = true; socket.send('stop'); } };
+    pcm.port.onmessage = (e) => { if (!stopped && socket.readyState === WebSocket.OPEN) socket.send(e.data); };
+    $('done').onclick = stop;
+    socket.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === 'Error') { $('error').textContent = m.err_msg || 'Something went wrong.'; return; }
+      if (m.type !== 'Results') return;
+      const text = m.channel.alternatives[0].transcript;
+      if (m.is_final && text) finals.push(text);                    // final words never change
+      $('heard').textContent = finals.join(' ');
+      if (!m.is_final && text) { const i = document.createElement('i'); i.textContent = ' ' + text; $('heard').append(i); }
+      if (m.speech_final && finals.length) stop();                  // they paused: that is the answer
+    };
+    socket.onclose = () => { pcm.port.onmessage = null; resolve(finals.join(' ')); };
+  });
+}
+
+async function run() {
+  $('start').hidden = true;
+  $('error').textContent = '';
+  let mic;
+  try { mic = await openMicrophone(); } catch (e) { $('error').textContent = 'The microphone is not available: ' + e.message; $('start').hidden = false; return; }
+  $('done').hidden = false;
+  const rows = [];
+  for (const [n, q] of QUESTIONS.entries()) {
+    $('step').textContent = `Question ${n + 1} of ${QUESTIONS.length}`;
+    $('question').textContent = q.text;
+    $('heard').textContent = '';
+    rows.push({ id: q.id, question: q.text, answer: await listen() });
+  }
+  mic.getTracks().forEach((t) => t.stop());
+  context.close();
+  $('done').hidden = true;
+  $('step').textContent = 'All done';
+  $('question').textContent = 'Thank you';
+  $('heard').textContent = '';
+  for (const r of rows) {
+    const tr = $('answers').insertRow();
+    tr.insertCell().textContent = r.question;
+    tr.insertCell().textContent = r.answer || '(no answer)';
+  }
+  $('download').href = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' }));
+  $('download').hidden = false;
+  window.surveyRows = rows;
+}
+
+$('start').onclick = run;
+</script>
+</body>
+</html>

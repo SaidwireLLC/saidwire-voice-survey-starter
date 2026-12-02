@@ -1,0 +1,5 @@
+line-length = 130
+
+[lint]
+select = ["E", "F", "W"]   # syntax errors, undefined names, unused imports, style
+ignore = ["E401", "E501"]  # one-line standard-library imports and long lines are fine here

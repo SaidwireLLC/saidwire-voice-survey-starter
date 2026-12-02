@@ -1,0 +1,7 @@
+answers.json
+answers.csv
+.env
+.venv/
+__pycache__/
+tests/audio/
+tests/out/

@@ -1,0 +1,3 @@
+# survey.py and the examples in examples/survey_from_wav.py and examples/browser/
+websockets>=13          # WebSocket client (Python 3.10+)
+sounddevice>=0.4        # microphone capture, only needed by survey.py

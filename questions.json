@@ -1,0 +1,5 @@
+[
+  {"id": "overall", "text": "How was your visit today?"},
+  {"id": "improve", "text": "What is one thing we could do better?"},
+  {"id": "recommend", "text": "Would you recommend us to a friend, and why?"}
+]
